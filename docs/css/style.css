@@ -108,6 +108,8 @@ h3.sec:first-child { margin-top: 0; }
 .modal-box { background: #fff; border-radius: 14px; padding: 18px; width: min(640px, 100%); }
 .modal-box h3 { margin: 0 0 4px; }
 #signCanvas { width: 100%; height: auto; aspect-ratio: 600 / 220; border: 2px dashed #b9c2cf; border-radius: 10px; touch-action: none; background: #fff; }
+.upload-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
+.upload-row label.btn { display: inline-block; font-size: 14px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 
 /* =========================================================

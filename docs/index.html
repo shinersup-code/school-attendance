@@ -71,8 +71,14 @@
 <div class="modal no-print" id="signModal" hidden>
   <div class="modal-box">
     <h3 id="signTitle">서명</h3>
-    <p class="hint">아래 칸에 손가락이나 마우스로 서명하세요.</p>
+    <p class="hint">아래 칸에 손가락이나 마우스로 서명하거나, 서명·도장 이미지 파일을 올리세요.</p>
     <canvas id="signCanvas" width="600" height="220"></canvas>
+    <div class="upload-row">
+      <label class="btn" for="signFile">이미지 파일 올리기</label>
+      <input type="file" id="signFile" accept="image/*" hidden>
+      <label class="chk"><input type="checkbox" id="signRemoveBg" checked> <span>흰 배경 지우기</span></label>
+    </div>
+    <p class="hint">흰 종이에 서명하거나 도장을 찍어 사진으로 올리면 배경이 투명해집니다. 이미지는 이 기기 안에서만 쓰이고 어디에도 전송되지 않습니다.</p>
     <div class="modal-actions">
       <button type="button" class="btn" id="signClear">지우기</button>
       <button type="button" class="btn" id="signCancel">취소</button>
