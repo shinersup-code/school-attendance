@@ -1,6 +1,7 @@
 /* 화면 제어: 학교급·기본정보·서식 선택·미리보기·서명·인쇄 */
 (function () {
   const STORE = 'school-attendance-forms-v1';
+  const STORE_LIST = 'school-attendance-list-v1';
   const $ = s => document.querySelector(s);
   const { esc } = U;
 
@@ -10,7 +11,9 @@
     remember: true,
     basic: { grade: '', cls: '', num: '', name: '', gender: '', address: '', phone: '', guardian: '' },
     forms: {},   // { formId: data }
-    signs: {}    // { formId: { key: dataURL } }  — 저장하지 않음
+    signs: {},   // { formId: { key: dataURL } }  — 저장하지 않음
+    records: [], // 작성 목록 [{ id, level, formId, savedAt, basic, data }]
+    editing: {}  // { formId: 목록에서 열어 수정 중인 기록 id }
   };
 
   /* ---------- 저장/불러오기 ---------- */
@@ -24,12 +27,20 @@
       S.level = o.level || S.level;
       S.form = o.form || S.form;
       S.remember = o.remember !== false;
+      S.editing = o.editing || {};
+      const list = JSON.parse(localStorage.getItem(STORE_LIST) || '[]');
+      S.records = Array.isArray(list) ? list : [];
     } catch (e) { /* 무시 */ }
   }
   function save() {
     try {
-      if (S.remember) localStorage.setItem(STORE, JSON.stringify({ level: S.level, form: S.form, remember: true, basic: S.basic, forms: S.forms }));
-      else localStorage.setItem(STORE, JSON.stringify({ remember: false }));
+      if (S.remember) {
+        localStorage.setItem(STORE, JSON.stringify({ level: S.level, form: S.form, remember: true, basic: S.basic, forms: S.forms, editing: S.editing }));
+        localStorage.setItem(STORE_LIST, JSON.stringify(S.records));
+      } else {
+        localStorage.setItem(STORE, JSON.stringify({ remember: false }));
+        localStorage.removeItem(STORE_LIST);
+      }
     } catch (e) { /* 무시 */ }
   }
 
@@ -49,7 +60,43 @@
   function ctx() {
     const L = level();
     if (!S.signs[S.form]) S.signs[S.form] = {};
-    return { level: L, school: L.school, rules: L.rules, basic: S.basic, signs: S.signs[S.form], allForms: S.forms };
+    return {
+      level: L, school: L.school, rules: L.rules, basic: S.basic, signs: S.signs[S.form], allForms: S.forms,
+      records: S.records, tripUsed: tripUsed(), applyChoices: applyChoices()
+    };
+  }
+  /* 학년도: 3월~다음해 2월 */
+  function schoolYear(iso) {
+    const p = U.parts(iso);
+    return p ? (p.m >= 3 ? p.y : p.y - 1) : null;
+  }
+  /* 작성 목록의 신청서 중 같은 학생·같은 학년도 일수 합계(지금 수정 중인 기록 제외) */
+  function tripUsed() {
+    const cur = S.forms.fieldApply, name = (S.basic.name || '').trim();
+    const year = schoolYear(cur && cur.start) || schoolYear(U.today());
+    let days = 0, count = 0;
+    if (!name) return { days, count };
+    S.records.forEach(r => {
+      if (r.formId !== 'fieldApply' || r.id === S.editing.fieldApply) return;
+      if ((r.basic.name || '').trim() !== name || schoolYear(r.data.start) !== year) return;
+      days += Number(r.data.days) || 0; count++;
+    });
+    return { days, count };
+  }
+  function applyChoices() {
+    const out = [];
+    const cur = S.forms.fieldApply;
+    if (cur && cur.start && !S.editing.fieldApply) out.push({ id: '', label: `작성 중인 신청서 (${periodText(cur)})` });
+    S.records.filter(r => r.formId === 'fieldApply' && (!S.basic.name || r.basic.name === S.basic.name))
+      .sort((a, b) => b.savedAt.localeCompare(a.savedAt))
+      .forEach(r => out.push({ id: r.id, label: `${periodText(r.data)} ${r.data.place || ''}`.trim() }));
+    return out;
+  }
+  function periodText(d) {
+    const f = iso => { const p = U.parts(iso); return p ? `${p.y}.${U.p2(p.m)}.${U.p2(p.d)}` : ''; };
+    if (!d.start) return '기간 미입력';
+    const e = d.end && d.end !== d.start ? `~${f(d.end).slice(5)}` : '';
+    return `${f(d.start)}${e}${d.days ? ` (${d.days}일)` : ''}`;
   }
 
   /* ---------- 학교급 탭 ---------- */
@@ -91,12 +138,12 @@
         <button type="button" class="btn-link danger" id="clearAll">저장된 정보 모두 지우기</button>
       </div>`;
     bindBasic($('#basicBody'));
-    $('#remember').onchange = e => { S.remember = e.target.checked; save(); };
+    $('#remember').onchange = e => { S.remember = e.target.checked; save(); renderList(); };
     $('#clearAll').onclick = () => {
-      if (!confirm('이 기기에 저장된 기본정보와 작성 중인 서식을 모두 지울까요?')) return;
-      localStorage.removeItem(STORE);
+      if (!confirm('이 기기에 저장된 기본정보, 작성 중인 서식, 작성 목록을 모두 지울까요?')) return;
+      localStorage.removeItem(STORE); localStorage.removeItem(STORE_LIST);
       Object.keys(S.basic).forEach(k => S.basic[k] = '');
-      S.forms = {}; S.signs = {};
+      S.forms = {}; S.signs = {}; S.records = []; S.editing = {};
       renderAll();
     };
   }
@@ -121,7 +168,7 @@
         <small>[${esc(f.no)}]</small><b>${esc(f.title)}</b><span>${esc(f.desc)}</span></button>`;
     }).join('');
     $('#formTabs').querySelectorAll('button').forEach(b => b.onclick = () => {
-      S.form = b.dataset.form; renderFormTabs(); renderEditor(); update(); save();
+      S.form = b.dataset.form; renderFormTabs(); renderEditor(); update(); renderList(); save();
     });
   }
 
@@ -129,6 +176,10 @@
   function renderEditor() {
     const f = form(), d = data();
     $('#formTitle').textContent = `[${f.no}] ${f.title} 작성`;
+    const rec = S.records.find(r => r.id === S.editing[f.id]);
+    $('#editState').innerHTML = rec
+      ? `<span class="tag">목록에서 불러옴</span> ${esc(recordLabel(rec))} 기록을 수정 중입니다. 저장하면 이 기록이 고쳐집니다.`
+      : `<span class="tag new">새 서식</span> 저장하면 작성 목록에 새로 추가됩니다.`;
     const root = $('#formBody');
     root.innerHTML = f.editor(d, ctx());
     root.querySelectorAll('[data-k]').forEach(el => {
@@ -157,8 +208,12 @@
         if (has && !confirm('지금 입력한 장소와 내용이 예시로 바뀝니다. 계속할까요?')) return;
         f.example(d);
       } else if (a === 'copyApply') {
-        if (!S.forms.fieldApply || !S.forms.fieldApply.start) { alert('먼저 교외체험학습 신청서를 작성해 주세요.'); return; }
-        f.copyApply(d, ctx());
+        const pick = document.getElementById('applyPick');
+        const choices = applyChoices();
+        const id = pick ? pick.value : (choices[0] && choices[0].id);
+        const src = id ? (S.records.find(r => r.id === id) || {}).data : S.forms.fieldApply;
+        if (!choices.length || !src || !src.start) { alert('먼저 교외체험학습 신청서를 작성해 주세요.'); return; }
+        f.copyApply(d, ctx(), src);
       }
       renderEditor(); update(); save();
     });
@@ -174,6 +229,7 @@
     scalePreview();
     const ws = f.warnings ? f.warnings(d, c) : [];
     $('#warnings').innerHTML = ws.map(([t, m]) => `<div class="w w-${t}">${esc(m)}</div>`).join('');
+    renderListStatus();
     const cc = document.getElementById('charCount');
     if (cc && d.content != null) cc.textContent = `(현재 ${d.content.length}자)`;
   }
@@ -213,6 +269,135 @@
     wrap.dataset.scale = s;
   }
   window.addEventListener('resize', scalePreview);
+
+  /* ---------- 작성 목록 ---------- */
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const shortTitle = f => f.title.replace('교외체험학습 ', '체험학습 ');
+  function recordLabel(r) {
+    const f = FORMS[r.formId];
+    return `${f ? f.title : r.formId} ${periodText(r.data)}`;
+  }
+  function isDirty() {
+    const f = form(), d = data();
+    const rec = S.records.find(r => r.id === S.editing[f.id]);
+    if (rec) return JSON.stringify(rec.data) !== JSON.stringify(d) || JSON.stringify(rec.basic) !== JSON.stringify(S.basic);
+    const def = f.defaults(ctx());
+    return Object.keys(def).some(k => k !== 'submit' && JSON.stringify(def[k]) !== JSON.stringify(d[k]));
+  }
+  function saveRecord(silent) {
+    const f = form(), d = data();
+    let rec = S.records.find(r => r.id === S.editing[f.id]);
+    if (rec) { rec.data = clone(d); rec.basic = clone(S.basic); rec.savedAt = new Date().toISOString(); }
+    else {
+      rec = { id: newId(), level: S.level, formId: f.id, savedAt: new Date().toISOString(), basic: clone(S.basic), data: clone(d) };
+      S.records.push(rec);
+      S.editing[f.id] = rec.id;
+    }
+    save(); renderEditor(); update(); renderList();
+    if (!silent) toast('작성 목록에 저장했습니다.');
+  }
+  function scrollToForm() {
+    document.querySelector('#formBody').closest('.card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function loadInto(rec, asCopy) {
+    S.level = rec.level || S.level;
+    S.form = rec.formId;
+    S.forms[rec.formId] = clone(rec.data);
+    Object.assign(S.basic, clone(rec.basic));
+    S.signs[rec.formId] = {};
+    if (asCopy) { delete S.editing[rec.formId]; S.forms[rec.formId].submit = U.today(); }
+    else S.editing[rec.formId] = rec.id;
+    renderAll(); save(); scrollToForm();
+  }
+  function guard(msg) {
+    return !isDirty() || confirm(msg || '지금 작성 중인 내용이 목록에 저장되지 않았습니다. 저장하지 않고 계속할까요?');
+  }
+  function renderListStatus() {
+    const el = document.getElementById('listStatus');
+    if (!el) return;
+    const dirty = isDirty();
+    el.textContent = dirty ? '저장하지 않은 변경 내용이 있습니다.' : (S.editing[S.form] ? '목록에 저장된 상태입니다.' : '');
+    el.className = 'list-status' + (dirty ? ' dirty' : '');
+  }
+  function renderList() {
+    const filter = S.listFilter || 'all';
+    const forms = level().forms;
+    const items = S.records.filter(r => filter === 'all' || r.formId === filter)
+      .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    const fmtTime = iso => { const t = new Date(iso); return `${t.getMonth() + 1}.${t.getDate()} ${U.p2(t.getHours())}:${U.p2(t.getMinutes())}`; };
+    $('#listCount').textContent = S.records.length ? `${S.records.length}건` : '';
+    $('#listBody').innerHTML = `
+      <div class="row list-actions">
+        <button type="button" class="btn primary small" id="saveRec">현재 서식 목록에 저장</button>
+        <button type="button" class="btn small" id="newRec">새로 작성</button>
+        <span id="listStatus" class="list-status"></span>
+      </div>
+      <p class="hint">인쇄 / PDF 저장을 누르면 자동으로 목록에 저장됩니다. 목록은 이 기기에만 저장되며, 서명은 저장되지 않으니 다시 열면 새로 서명해 주세요.
+      ${S.remember ? '' : '<br><b class="danger-text">"이 기기에 입력 내용 저장"이 꺼져 있어 새로고침하면 목록이 사라집니다.</b>'}</p>
+      ${S.records.length ? `<div class="list-filter">
+        <button type="button" data-filter="all" class="${filter === 'all' ? 'on' : ''}">전체</button>
+        ${forms.map(id => `<button type="button" data-filter="${id}" class="${filter === id ? 'on' : ''}">${esc(shortTitle(FORMS[id]))}</button>`).join('')}
+      </div>` : ''}
+      <div class="rec-list">${items.length ? items.map(r => {
+        const f = FORMS[r.formId]; if (!f) return '';
+        const b = r.basic || {}, sum = f.summary ? f.summary(r.data) : '';
+        const on = S.editing[r.formId] === r.id && S.form === r.formId;
+        return `<div class="rec ${on ? 'on' : ''}">
+          <div class="rec-main">
+            <div><span class="badge b-${r.formId}">${esc(shortTitle(f))}</span>
+              <b>${esc(b.name || '이름 없음')}</b> <small>${b.grade ? esc(b.grade) + '학년 ' + esc(b.cls || '') + '반' : ''}</small></div>
+            <div class="rec-period">${esc(periodText(r.data))}${sum ? ' · ' + esc(sum) : ''}</div>
+            <div class="rec-time">저장 ${fmtTime(r.savedAt)}${on ? ' · <b>수정 중</b>' : ''}</div>
+          </div>
+          <div class="rec-actions">
+            <button type="button" class="btn small" data-open="${r.id}">열기</button>
+            <button type="button" class="btn small" data-copy="${r.id}">복사</button>
+            ${r.formId === 'fieldApply' && forms.includes('fieldReport') ? `<button type="button" class="btn small" data-report="${r.id}">보고서 쓰기</button>` : ''}
+            <button type="button" class="btn-link danger" data-del="${r.id}">삭제</button>
+          </div></div>`;
+      }).join('') : `<p class="empty">${S.records.length ? '이 서식으로 저장한 기록이 없습니다.' : '아직 저장한 서식이 없습니다.'}</p>`}</div>`;
+    renderListStatus();
+    $('#saveRec').onclick = () => saveRecord(false);
+    $('#newRec').onclick = () => {
+      if (!guard()) return;
+      delete S.forms[S.form]; delete S.editing[S.form]; S.signs[S.form] = {};
+      renderEditor(); update(); renderList(); save();
+    };
+    const find = id => S.records.find(r => r.id === id);
+    const L = $('#listBody');
+    L.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { S.listFilter = b.dataset.filter; renderList(); });
+    L.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { if (guard()) loadInto(find(b.dataset.open), false); });
+    L.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => {
+      if (!guard()) return;
+      loadInto(find(b.dataset.copy), true);
+      toast('복사본을 만들었습니다. 저장하면 새 기록으로 추가됩니다.');
+    });
+    L.querySelectorAll('[data-report]').forEach(b => b.onclick = () => {
+      const ap = find(b.dataset.report);
+      const prev = S.form;
+      S.form = 'fieldReport';
+      if (!guard('작성 중인 보고서가 목록에 저장되지 않았습니다. 새 보고서로 바꿀까요?')) { S.form = prev; return; }
+      const d = FORMS.fieldReport.defaults(ctx());
+      FORMS.fieldReport.copyApply(d, ctx(), ap.data);
+      S.forms.fieldReport = d; delete S.editing.fieldReport; S.signs.fieldReport = {};
+      Object.assign(S.basic, clone(ap.basic));
+      renderAll(); save(); scrollToForm();
+      toast('신청서의 기간과 장소를 넣은 새 보고서입니다.');
+    });
+    L.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+      const r = find(b.dataset.del);
+      if (!confirm(`"${recordLabel(r)}" 기록을 목록에서 삭제할까요? 삭제하면 되돌릴 수 없습니다.`)) return;
+      S.records = S.records.filter(x => x.id !== r.id);
+      if (S.editing[r.formId] === r.id) delete S.editing[r.formId];
+      save(); renderEditor(); update(); renderList();
+    });
+  }
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2200);
+  }
 
   /* ---------- 서명 패드 ---------- */
   let signKey = null;
@@ -292,6 +477,7 @@
 
   /* ---------- 인쇄 ---------- */
   $('#printBtn').onclick = () => {
+    if (isDirty() || !S.editing[S.form]) saveRecord(true);
     const f = form();
     const old = document.title;
     document.title = (f.fileName ? f.fileName(data(), ctx()) : f.title).replace(/[\\/:*?"<>|]/g, '');
@@ -307,11 +493,7 @@
     body.hidden = !body.hidden;
     e.target.textContent = body.hidden ? '펼치기' : '접기';
   };
-  $('#resetForm').onclick = () => {
-    if (!confirm(`${form().title}에 입력한 내용을 모두 지울까요? (기본정보는 유지됩니다)`)) return;
-    delete S.forms[S.form]; S.signs[S.form] = {};
-    renderEditor(); update(); save();
-  };
+  $('#resetForm').onclick = () => { $('#newRec').click(); };
   document.querySelectorAll('.mobile-switch button').forEach(b => b.onclick = () => {
     document.querySelectorAll('.mobile-switch button').forEach(x => x.classList.toggle('active', x === b));
     document.body.dataset.pane = b.dataset.pane;
@@ -320,7 +502,7 @@
   });
 
   function renderAll() {
-    renderLevels(); renderBasic(); renderFormTabs(); renderEditor(); update();
+    renderLevels(); renderBasic(); renderFormTabs(); renderEditor(); update(); renderList();
   }
 
   load();

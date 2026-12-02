@@ -40,10 +40,19 @@
     <div class="card">
       <div class="card-head">
         <h2><span class="step">3</span> <span id="formTitle">서식 작성</span></h2>
-        <button type="button" class="btn-link" id="resetForm">이 서식 초기화</button>
+        <button type="button" class="btn-link" id="resetForm">새로 작성</button>
       </div>
+      <div id="editState" class="edit-state"></div>
       <div id="formBody" class="card-body"></div>
       <div id="warnings" class="warnings"></div>
+    </div>
+
+    <div class="card" id="listCard">
+      <div class="card-head">
+        <h2><span class="step">4</span> 내 작성 목록</h2>
+        <span id="listCount" class="count"></span>
+      </div>
+      <div id="listBody" class="card-body"></div>
     </div>
   </section>
 
@@ -66,6 +75,8 @@
   <button type="button" data-pane="editor" class="active">입력</button>
   <button type="button" data-pane="preview">미리보기</button>
 </div>
+
+<div class="toast no-print" id="toast" hidden></div>
 
 <!-- 서명 패드 -->
 <div class="modal no-print" id="signModal" hidden>

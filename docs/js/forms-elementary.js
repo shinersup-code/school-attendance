@@ -232,6 +232,12 @@ window.FORMS = window.FORMS || {};
           <div class="to">${esc(s.head)} 귀하</div></td></tr>
       </table>`;
     },
+    summary(d) {
+      const t = TYPES.find(x => x[0] === d.type);
+      let label = t ? t[1] : '';
+      if (d.type === 'sick') label += d.sickSub === '3' ? '(3일 이상)' : '(2일 이내)';
+      return [label, (d.reason || '').trim().slice(0, 30)].filter(Boolean).join(' · ');
+    },
     fileName: (d, ctx) => `결석신고서_${ctx.basic.grade || ''}학년${ctx.basic.cls || ''}반_${ctx.basic.name || ''}`
   };
 
@@ -311,7 +317,9 @@ window.FORMS = window.FORMS || {};
           <button type="button" class="btn-link" data-action="example">작성 예시 불러오기</button></div>
         <h3 class="sec">체험학습 기간</h3>
         ${periodEditor(d, { half: true, note: '휴무토요일·공휴일을 뺀 일수가 자동으로 들어갑니다. 학교 재량휴업일이 있으면 직접 고쳐 주세요.' })}
-        ${field('이번 학년도에 이미 사용한 교외체험학습 일수(선택)', inp('used', d, 'number', 'min="0" step="0.5" inputmode="decimal" placeholder="0"'), `연간 ${ctx.rules.fieldTripMaxDays}일(가정학습 포함)까지 사용할 수 있습니다.`)}
+        ${field('이번 학년도에 이미 사용한 교외체험학습 일수(선택)', inp('used', d, 'number', `min="0" step="0.5" inputmode="decimal" placeholder="${ctx.tripUsed.days ? ctx.tripUsed.days : 0}"`),
+          `연간 ${ctx.rules.fieldTripMaxDays}일(가정학습 포함)까지 사용할 수 있습니다.` +
+          (ctx.tripUsed.count ? `<br>작성 목록 기준 이번 학년도 신청: <b>${ctx.tripUsed.days}일</b>(${ctx.tripUsed.count}건) — 비워 두면 이 값으로 계산합니다.` : ''))}
         <h3 class="sec">장소</h3>
         ${inp('place', d, 'text', 'placeholder="예: 경주 – 불국사, 석굴암, 국립경주박물관"')}
         <h3 class="sec">체험학습 계획</h3>
@@ -328,9 +336,11 @@ window.FORMS = window.FORMS || {};
       if (!d.place.trim()) w.push(['info', '장소를 입력하세요.']);
       if (!d.plan.trim()) w.push(['info', '체험학습 계획을 입력하세요.']);
       if (n > R.fieldTripMaxConsecutive) w.push(['error', `연속 사용은 ${R.fieldTripMaxConsecutive}일 이내만 가능합니다(현재 ${n}일). 초과하면 미인정 결석으로 처리됩니다.`]);
-      const used = Number(d.used) || 0;
-      if (used + n > R.fieldTripMaxDays) w.push(['error', `연간 허용일수 ${R.fieldTripMaxDays}일을 넘습니다(사용 ${used}일 + 신청 ${n}일 = ${used + n}일).`]);
-      else if (d.used !== '' && n) w.push(['ok', `이번 신청 후 남는 일수: ${R.fieldTripMaxDays - used - n}일`]);
+      const fromList = d.used === '' && ctx.tripUsed.count > 0;
+      const used = d.used !== '' ? (Number(d.used) || 0) : ctx.tripUsed.days;
+      const src = fromList ? '작성 목록 기준 ' : '';
+      if (used + n > R.fieldTripMaxDays) w.push(['error', `연간 허용일수 ${R.fieldTripMaxDays}일을 넘습니다(${src}사용 ${used}일 + 신청 ${n}일 = ${used + n}일).`]);
+      else if ((d.used !== '' || fromList) && n) w.push(['ok', `${src}이번 신청 후 남는 일수: ${R.fieldTripMaxDays - used - n}일`]);
       if (n > R.fieldTripContactOver) w.push(['info', `연속 ${R.fieldTripContactOver}일을 넘으므로 체험학습 기간 중 학생이 담임교사에게 1회 이상 연락해야 합니다.`]);
       if (d.start && d.submit) {
         const gap = calDiff(d.submit, d.start);
@@ -342,6 +352,7 @@ window.FORMS = window.FORMS || {};
     },
     sheet(d, ctx) { return tripTable(d, ctx, 'apply'); },
     example(d) { d.place = EXAMPLE.place; d.plan = EXAMPLE.plan; d.bullets = true; },
+    summary: d => (d.place || '').trim(),
     fileName: (d, ctx) => `교외체험학습신청서_${ctx.basic.grade || ''}학년${ctx.basic.cls || ''}반_${ctx.basic.name || ''}`
   };
 
@@ -349,12 +360,13 @@ window.FORMS = window.FORMS || {};
     id: 'fieldReport', level: 'elementary', no: '서식 3', title: '교외체험학습 보고서',
     desc: '종료 후 공휴일 제외 5일 이내 제출',
     signs: [{ key: 'student', label: '학생' }, { key: 'guardian', label: '학부모' }],
-    defaults: () => ({ start: '', end: '', days: '', halfDay: false, place: '', content: '', submit: today() }),
+    defaults: () => ({ start: '', end: '', days: '', halfDay: false, place: '', content: '', srcStart: '', srcEnd: '', submit: today() }),
     onChange(k, d) { return periodChange(k, d, 'halfDay'); },
     editor(d, ctx) {
       return `
         <div class="tip">날짜별로 <b>[1일차: 장소]</b>처럼 제목을 달고, 교과와 관련하여 배운 점·생각한 점·느낀 점을 적은 뒤 마지막에 <b>[종합 느낀 점]</b>을 쓰면 좋습니다.
-          <div class="tip-actions"><button type="button" class="btn-link" data-action="copyApply">신청서의 기간·장소 가져오기</button>
+          <div class="tip-actions">${ctx.applyChoices.length > 1 ? `<select id="applyPick" class="pick">${ctx.applyChoices.map(c => `<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('')}</select>` : ''}
+          <button type="button" class="btn-link" data-action="copyApply">신청서의 기간·장소 가져오기</button>
           <button type="button" class="btn-link" data-action="example">작성 예시 불러오기</button></div></div>
         <h3 class="sec">체험학습 기간</h3>
         ${periodEditor(d, { half: true })}
@@ -379,17 +391,17 @@ window.FORMS = window.FORMS || {};
         const late = schoolDaysAfter(d.end, d.submit);
         if (late > R.reportWithinDays) w.push(['warn', `보고서는 체험학습 종료 후 공휴일 제외 ${R.reportWithinDays}일 이내에 제출해야 합니다(현재 ${late}일 경과). 기한 내 제출하지 않으면 미인정 결석으로 처리될 수 있습니다.`]);
       }
-      const ap = ctx.allForms.fieldApply;
-      if (ap && ap.start && d.start && (ap.start !== d.start || ap.end !== d.end)) w.push(['info', '신청서의 기간과 보고서의 기간이 다릅니다. 실제 실시한 기간이 맞는지 확인하세요.']);
+      if (d.srcStart && d.start && (d.srcStart !== d.start || d.srcEnd !== d.end)) w.push(['info', '신청서의 기간과 보고서의 기간이 다릅니다. 실제 실시한 기간이 맞는지 확인하세요.']);
       return w;
     },
     sheet(d, ctx) { return tripTable(d, ctx, 'report'); },
     example(d) { d.place = EXAMPLE.place; d.content = EXAMPLE.content; },
-    copyApply(d, ctx) {
-      const ap = ctx.allForms.fieldApply;
+    copyApply(d, ctx, ap) {
       if (!ap) return;
       ['start', 'end', 'days', 'halfDay', 'place'].forEach(k => { d[k] = ap[k]; });
+      d.srcStart = ap.start; d.srcEnd = ap.end;
     },
+    summary: d => (d.place || '').trim(),
     fileName: (d, ctx) => `교외체험학습보고서_${ctx.basic.grade || ''}학년${ctx.basic.cls || ''}반_${ctx.basic.name || ''}`
   };
 })();
