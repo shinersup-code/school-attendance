@@ -426,11 +426,12 @@
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!file) return;
-    if (!/^image\//.test(file.type)) { alert('이미지 파일만 올릴 수 있습니다.'); return; }
+    // 일부 PC는 .jpg 파일의 형식 정보를 비워서 보내므로 확장자도 함께 확인한다
+    if (!/^image\//.test(file.type) && !/\.(jpe?g|jfif|png|gif|webp|bmp|heic|heif)$/i.test(file.name)) { alert('이미지 파일(JPG, PNG 등)만 올릴 수 있습니다.'); return; }
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => { uploaded = img; drawUploaded(); URL.revokeObjectURL(url); };
-    img.onerror = () => { alert('이미지를 읽을 수 없습니다. JPG 또는 PNG 파일을 올려 주세요.'); URL.revokeObjectURL(url); };
+    img.onerror = () => { alert('이미지를 읽을 수 없습니다. JPG 또는 PNG 파일을 올려 주세요. (아이폰 HEIC 사진은 사진 앱에서 JPG로 내보내거나 화면을 캡처해 올려 주세요.)'); URL.revokeObjectURL(url); };
     img.src = url;
   };
   $('#signRemoveBg').onchange = () => { if (uploaded) drawUploaded(); };
@@ -443,15 +444,23 @@
     if ($('#signRemoveBg').checked) removeWhite();
     drawn = true;
   }
-  /* 밝은 배경을 투명하게: 밝기 기준으로 알파를 부드럽게 줄인다 */
+  /* 종이 배경을 투명하게: 사진마다 종이 밝기가 달라서(실내 사진은 회색) 이미지의 가장 흔한 밝기를 종이로 보고 그보다 충분히 어두운 부분만 남긴다 */
   function removeWhite() {
     const im = g.getImageData(0, 0, cv.width, cv.height), p = im.data;
+    const lumOf = i => 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
+    const hist = new Array(256).fill(0); let total = 0;
+    for (let i = 0; i < p.length; i += 4) if (p[i + 3] > 0) { hist[Math.round(lumOf(i))]++; total++; }
+    let acc = 0, bg = 255;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= total * 0.5) { bg = v; break; } }  // 중앙값 = 종이 밝기
+    const hi = bg - 25, lo = Math.max(20, bg - 85);      // hi보다 밝으면 투명, lo보다 어두우면 그대로
     for (let i = 0; i < p.length; i += 4) {
-      const lum = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
+      if (p[i + 3] === 0) continue;
+      const lum = lumOf(i);
       const sat = Math.max(p[i], p[i + 1], p[i + 2]) - Math.min(p[i], p[i + 1], p[i + 2]);
-      if (sat > 60) continue;                       // 붉은 도장 등 색이 진한 부분은 유지
-      if (lum > 200) p[i + 3] = 0;
-      else if (lum > 150) p[i + 3] = Math.round(p[i + 3] * (200 - lum) / 50);
+      if (lum >= hi) { p[i + 3] = 0; continue; }
+      const a = lum <= lo ? 1 : (hi - lum) / (hi - lo);
+      p[i + 3] = Math.round(p[i + 3] * a);
+      if (sat <= 60) { p[i] = p[i + 1] = p[i + 2] = 25; }   // 회색으로 찍힌 글씨는 진한 색으로(붉은 도장은 색 유지)
     }
     g.putImageData(im, 0, 0);
   }
