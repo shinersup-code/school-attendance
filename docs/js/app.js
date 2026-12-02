@@ -226,16 +226,66 @@
   cv.addEventListener('pointermove', e => { if (!drawing) return; const [x, y] = pos(e); g.lineTo(x, y); g.stroke(); });
   ['pointerup', 'pointercancel'].forEach(t => cv.addEventListener(t, () => { drawing = false; }));
   function openSign(key, label) {
-    signKey = key; drawn = false;
+    signKey = key; drawn = false; uploaded = null;
     $('#signTitle').textContent = `${label} 서명`;
     g.clearRect(0, 0, cv.width, cv.height);
     g.lineWidth = 4; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#111';
     $('#signModal').hidden = false;
   }
-  $('#signClear').onclick = () => { g.clearRect(0, 0, cv.width, cv.height); drawn = false; };
+  $('#signClear').onclick = () => { g.clearRect(0, 0, cv.width, cv.height); drawn = false; uploaded = null; };
   $('#signCancel').onclick = () => { $('#signModal').hidden = true; };
+
+  /* 서명·도장 이미지 파일 올리기 */
+  let uploaded = null;   // 원본 이미지(배경 지우기 옵션을 바꿀 때 다시 그리기 위해 보관)
+  $('#signFile').onchange = e => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!/^image\//.test(file.type)) { alert('이미지 파일만 올릴 수 있습니다.'); return; }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { uploaded = img; drawUploaded(); URL.revokeObjectURL(url); };
+    img.onerror = () => { alert('이미지를 읽을 수 없습니다. JPG 또는 PNG 파일을 올려 주세요.'); URL.revokeObjectURL(url); };
+    img.src = url;
+  };
+  $('#signRemoveBg').onchange = () => { if (uploaded) drawUploaded(); };
+  function drawUploaded() {
+    const img = uploaded, pad = 10;
+    const s = Math.min((cv.width - pad * 2) / img.width, (cv.height - pad * 2) / img.height);
+    const w = img.width * s, h = img.height * s;
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.drawImage(img, (cv.width - w) / 2, (cv.height - h) / 2, w, h);
+    if ($('#signRemoveBg').checked) removeWhite();
+    drawn = true;
+  }
+  /* 밝은 배경을 투명하게: 밝기 기준으로 알파를 부드럽게 줄인다 */
+  function removeWhite() {
+    const im = g.getImageData(0, 0, cv.width, cv.height), p = im.data;
+    for (let i = 0; i < p.length; i += 4) {
+      const lum = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
+      const sat = Math.max(p[i], p[i + 1], p[i + 2]) - Math.min(p[i], p[i + 1], p[i + 2]);
+      if (sat > 60) continue;                       // 붉은 도장 등 색이 진한 부분은 유지
+      if (lum > 200) p[i + 3] = 0;
+      else if (lum > 150) p[i + 3] = Math.round(p[i + 3] * (200 - lum) / 50);
+    }
+    g.putImageData(im, 0, 0);
+  }
+  /* 서명 둘레의 빈 공간을 잘라 서식 칸에 크게 들어가게 한다 */
+  function trimmed() {
+    const im = g.getImageData(0, 0, cv.width, cv.height), p = im.data;
+    let x0 = cv.width, y0 = cv.height, x1 = -1, y1 = -1;
+    for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) {
+      if (p[(y * cv.width + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0) return null;
+    const m = 6; x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m); x1 = Math.min(cv.width - 1, x1 + m); y1 = Math.min(cv.height - 1, y1 + m);
+    const out = document.createElement('canvas');
+    out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+    out.getContext('2d').drawImage(cv, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+    return out.toDataURL('image/png');
+  }
   $('#signSave').onclick = () => {
-    if (drawn) ctx().signs[signKey] = cv.toDataURL('image/png');
+    if (drawn) { const url = trimmed(); if (url) ctx().signs[signKey] = url; }
     $('#signModal').hidden = true;
     renderEditor(); update();
   };

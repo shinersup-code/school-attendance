@@ -193,8 +193,8 @@ window.FORMS = window.FORMS || {};
       <table class="f">
         <colgroup><col style="width:14%"><col></colgroup>
         <tr><th>결석기간</th><td><div class="period-line">${dt(ps)} ~ ${dt(pe)} (${sp(2)}${fmtDays(n) || sp(3)}${sp(2)})일간</div>
-          <div class="note r">※ (${sp(4)})일간에는 공휴일 제외한 실제 결석한 기간 입력</div></td></tr>
-        <tr><th>결석사유</th><td class="reason"><div class="note">※ 보호자가 결석 사유를 구체적으로 작성</div><div class="txt">${nl2br(d.reason)}</div></td></tr>
+          ${n ? '' : `<div class="note r">※ (${sp(4)})일간에는 공휴일 제외한 실제 결석한 기간 입력</div>`}</td></tr>
+        <tr><th>결석사유</th><td class="reason">${d.reason.trim() ? '' : '<div class="note">※ 보호자가 결석 사유를 구체적으로 작성</div>'}<div class="txt">${nl2br(d.reason)}</div></td></tr>
       </table>
       <table class="f list">
         <colgroup><col style="width:6.5%"><col style="width:15.5%"><col></colgroup>
@@ -282,7 +282,7 @@ window.FORMS = window.FORMS || {};
         <tr><th>기간</th><td class="c period">${period}</td><td colspan="3" class="notes">${notes}</td></tr>
         <tr><th>장소</th><td colspan="4" class="c">${esc(d.place)}</td></tr>
         <tr><th>체험<br>학습<br>${isApply ? '계획' : '내용'}</th><td colspan="4" class="grow ${isApply ? 'plan' : 'content'}">
-          ${!isApply ? '<div class="note">※ 교과와 관련하여 배운 점, 생각한 점, 느낀 점 등을 자세하게 기록합니다.</div>' : ''}
+          ${!isApply && !body.trim() ? '<div class="note">※ 교과와 관련하여 배운 점, 생각한 점, 느낀 점 등을 자세하게 기록합니다.</div>' : ''}
           <div class="grow-inner">${bodyHtml}</div></td></tr>
         <tr><td colspan="5" class="closing">
           ${pledge}
